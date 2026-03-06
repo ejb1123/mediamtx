@@ -183,6 +183,14 @@ type Path struct {
 	Fallback                   *string  `json:"fallback,omitempty"` // deprecated
 	UseAbsoluteTimestamp       bool     `json:"useAbsoluteTimestamp"`
 
+	// SRT source group (multi-path routing with failover)
+	SourceGroup                []string `json:"sourceGroup"`
+	SourceGroupMode            string   `json:"sourceGroupMode"`
+	SourceGroupProbeInterval   Duration `json:"sourceGroupProbeInterval"`
+	SourceGroupSwitchThreshold float64  `json:"sourceGroupSwitchThreshold"`
+	SourceGroupSwitchCount     int      `json:"sourceGroupSwitchCount"`
+	SourceGroupDualSendDuration Duration `json:"sourceGroupDualSendDuration"`
+
 	// Always available
 	AlwaysAvailable       bool                   `json:"alwaysAvailable"`
 	AlwaysAvailableTracks []AlwaysAvailableTrack `json:"alwaysAvailableTracks"`
@@ -310,6 +318,13 @@ func (pconf *Path) setDefaults() {
 	pconf.SourceOnDemandStartTimeout = 10 * Duration(time.Second)
 	pconf.SourceOnDemandCloseAfter = 10 * Duration(time.Second)
 
+	// SRT source group defaults
+	pconf.SourceGroupMode = "lowestLatency"
+	pconf.SourceGroupProbeInterval = 2 * Duration(time.Second)
+	pconf.SourceGroupSwitchThreshold = 0.2
+	pconf.SourceGroupSwitchCount = 3
+	pconf.SourceGroupDualSendDuration = Duration(time.Second)
+
 	// Record
 	pconf.RecordPath = "./recordings/%path/%Y-%m-%d_%H-%M-%S-%f"
 	pconf.RecordFormat = RecordFormatFMP4
@@ -398,7 +413,44 @@ func (pconf *Path) validate(
 		pconf.Regexp = regexp
 	}
 
-	// common configuration errors
+	// SRT source group validation
+
+	if len(pconf.SourceGroup) > 0 {
+		if pconf.Source != "publisher" {
+			return fmt.Errorf("'source' and 'sourceGroup' cannot be used together")
+		}
+
+		for i, s := range pconf.SourceGroup {
+			if !strings.HasPrefix(s, "srt://") {
+				return fmt.Errorf("'sourceGroup' entry %d: must be an SRT URL (srt://...)", i)
+			}
+			_, err := url.Parse(s)
+			if err != nil {
+				return fmt.Errorf("'sourceGroup' entry %d: '%s' is not a valid URL", i, s)
+			}
+		}
+
+		switch pconf.SourceGroupMode {
+		case "lowestLatency", "failover":
+		default:
+			return fmt.Errorf("invalid 'sourceGroupMode': must be 'lowestLatency' or 'failover'")
+		}
+
+		if pconf.SourceGroupProbeInterval <= 0 {
+			return fmt.Errorf("'sourceGroupProbeInterval' must be positive")
+		}
+
+		if pconf.SourceGroupSwitchThreshold < 0 || pconf.SourceGroupSwitchThreshold > 1 {
+			return fmt.Errorf("'sourceGroupSwitchThreshold' must be between 0 and 1")
+		}
+
+		if pconf.SourceGroupSwitchCount < 1 {
+			return fmt.Errorf("'sourceGroupSwitchCount' must be at least 1")
+		}
+
+		// Set source to internal sentinel so the path is treated as a static source
+		pconf.Source = "srtGroup"
+	}
 
 	if pconf.SRTPublishPassphrase != "" && pconf.Source != "publisher" {
 		return fmt.Errorf("'srtPublishPassphase' can only be used when source is 'publisher'")
@@ -513,6 +565,9 @@ func (pconf *Path) validate(
 		if err != nil {
 			return fmt.Errorf("'%s' is not a valid URL", pconf.Source)
 		}
+
+	case pconf.Source == "srtGroup":
+		// validated above in sourceGroup validation block
 
 	case strings.HasPrefix(pconf.Source, "whep://") ||
 		strings.HasPrefix(pconf.Source, "wheps://"):
@@ -873,6 +928,11 @@ func (pconf Path) HasStaticSource() bool {
 // HasOnDemandStaticSource checks whether the path has a on demand static source.
 func (pconf Path) HasOnDemandStaticSource() bool {
 	return pconf.HasStaticSource() && pconf.SourceOnDemand
+}
+
+// HasSourceGroup checks whether the path has a source group.
+func (pconf Path) HasSourceGroup() bool {
+	return len(pconf.SourceGroup) > 0
 }
 
 // HasOnDemandPublisher checks whether the path has a on-demand publisher.

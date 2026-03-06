@@ -18,6 +18,7 @@ import (
 	ssrtp "github.com/bluenviron/mediamtx/internal/staticsources/rtp"
 	ssrtsp "github.com/bluenviron/mediamtx/internal/staticsources/rtsp"
 	sssrt "github.com/bluenviron/mediamtx/internal/staticsources/srt"
+	sssrtgroup "github.com/bluenviron/mediamtx/internal/staticsources/srtgroup"
 	sswebrtc "github.com/bluenviron/mediamtx/internal/staticsources/webrtc"
 	"github.com/bluenviron/mediamtx/internal/stream"
 )
@@ -96,6 +97,18 @@ func (s *Handler) Initialize() {
 	s.chInstanceSetNotReady = make(chan defs.PathSourceStaticSetNotReadyReq)
 
 	switch {
+	case s.Conf.Source == "srtGroup":
+		s.instance = &sssrtgroup.Source{
+			ReadTimeout:        s.ReadTimeout,
+			Sources:            s.Conf.SourceGroup,
+			Mode:               s.Conf.SourceGroupMode,
+			ProbeInterval:      time.Duration(s.Conf.SourceGroupProbeInterval),
+			SwitchThreshold:    s.Conf.SourceGroupSwitchThreshold,
+			SwitchCount:        s.Conf.SourceGroupSwitchCount,
+			DualSendDuration:   time.Duration(s.Conf.SourceGroupDualSendDuration),
+			Parent:             s,
+		}
+
 	case strings.HasPrefix(s.Conf.Source, "rtsp://") ||
 		strings.HasPrefix(s.Conf.Source, "rtsps://") ||
 		strings.HasPrefix(s.Conf.Source, "rtsp+http://") ||
